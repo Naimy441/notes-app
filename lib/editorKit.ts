@@ -181,8 +181,43 @@ function caretBand() {
   return { top: mobile ? 16 : 28, bottom: mobile ? 72 : 88 };
 }
 
+/**
+ * Every scroll-into-view CodeMirror asks for (typing, Enter, paste, undo) goes
+ * through the same rule as scrollCaretIntoView: move the sheet only when the
+ * caret leaves the band, and only by as much as it left. CodeMirror's own
+ * handling also scrolls every ancestor and the page by its own measure; on
+ * iOS that fought the sheet, so Enter near the keyboard jumped several lines.
+ */
 export function readingRoom(): Extension {
-  return EditorView.scrollMargins.of(() => caretBand());
+  return [
+    EditorView.scrollMargins.of(() => caretBand()),
+    EditorView.scrollHandler.of((view, range, options) => {
+      const scroller = view.dom.closest(".editor-scroll");
+      if (!(scroller instanceof HTMLElement)) return false;
+      // Layout can't be read mid-update; do it in the next measure pass.
+      view.requestMeasure({
+        key: "reading-room-scroll",
+        read: (v) => ({
+          coords: v.coordsAtPos(range.head, range.head === range.from ? 1 : -1) ?? v.coordsAtPos(range.head),
+          rect: scroller.getBoundingClientRect(),
+        }),
+        write: ({ coords, rect }) => {
+          if (!coords) return;
+          if (options.y === "center") scroller.scrollTop += (coords.top + coords.bottom) / 2 - (rect.top + rect.bottom) / 2;
+          else moveIntoBand(scroller, rect, coords);
+        },
+      });
+      return true;
+    }),
+  ];
+}
+
+function moveIntoBand(scroller: HTMLElement, rect: DOMRect, coords: { top: number; bottom: number }) {
+  const { top, bottom } = caretBand();
+  const below = rect.bottom - bottom;
+  const above = rect.top + top;
+  if (coords.bottom > below) scroller.scrollTop += coords.bottom - below;
+  else if (coords.top < above) scroller.scrollTop -= above - coords.top;
 }
 
 /**
@@ -196,10 +231,5 @@ export function scrollCaretIntoView(view: EditorView | null) {
   if (!coords) return;
   const scroller = view.dom.closest(".editor-scroll");
   if (!(scroller instanceof HTMLElement)) return;
-  const rect = scroller.getBoundingClientRect();
-  const { top, bottom } = caretBand();
-  const below = rect.bottom - bottom;
-  const above = rect.top + top;
-  if (coords.bottom > below) scroller.scrollTop += coords.bottom - below;
-  else if (coords.top < above) scroller.scrollTop -= above - coords.top;
+  moveIntoBand(scroller, scroller.getBoundingClientRect(), coords);
 }

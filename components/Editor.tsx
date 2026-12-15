@@ -91,20 +91,36 @@ const LANG_NAME: Record<DictationLang, string> = { auto: "Automatic language", e
 
 /**
  * Fit the sheet to the keyboard when it opens or closes.
- * Visual-viewport scroll events are the browser chasing the caret; moving the
- * sheet with them throws the whole note upward, especially after a paste.
+ *
+ * iOS also scrolls the page itself to bring the caret above the keyboard, even
+ * with the page locked. The sheet is fixed to the page, so that scroll pushes
+ * its top bar off screen and leaves a blank band under the text. Undo that
+ * scroll (the sheet's own scroller keeps the caret in view instead), and pin
+ * the sheet to the visible area whenever the scroll can't be undone.
  */
+let viewportFull = { width: 0, height: 0 };
+
 function useVisualViewport(ref: React.RefObject<HTMLElement | null>, onInset: () => void) {
   const [kb, setKb] = useState(false);
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     let timer = 0;
+    let frame = 0;
+    let open = false;
+    // The keyboard is up when the visible area is well short of its full
+    // height. Measure against the tallest height seen at this width: iOS also
+    // shrinks window.innerHeight while the keyboard is up, so comparing with
+    // that sometimes misses the keyboard and leaves the caret behind it.
+    // Kept across notes, so one opened with the keyboard already up knows it.
     const place = () => {
       const el = ref.current;
       if (!el) return false;
+      if (window.innerWidth !== viewportFull.width) viewportFull = { width: window.innerWidth, height: 0 };
+      viewportFull.height = Math.max(viewportFull.height, vv.height);
+      const full = viewportFull.height;
       const mobile = window.innerWidth < 700;
-      const open = mobile && window.innerHeight - vv.height > 120;
+      open = mobile && full - vv.height > 120;
       if (open) {
         el.style.top = `${vv.offsetTop}px`;
         el.style.height = `${vv.height}px`;
@@ -118,16 +134,34 @@ function useVisualViewport(ref: React.RefObject<HTMLElement | null>, onInset: ()
       return open;
     };
     const onResize = () => {
-      const open = place();
+      place();
       if (window.innerWidth >= 700) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(onInset, open ? 60 : 0);
     };
+    const onScroll = () => {
+      // Only while the note holds the page: closing restores the list's scroll.
+      if (window.innerWidth >= 700 || !document.body.classList.contains("locked")) return;
+      // A big scroll is iOS chasing the caret: undo it. A few pixels is iOS
+      // settling the page under the keyboard; it puts those back if undone,
+      // so the two would fight and the note would shiver. Follow those.
+      if (window.scrollY > 24) window.scrollTo(0, 0);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const el = ref.current;
+        if (el && open) el.style.top = `${vv.offsetTop}px`;
+      });
+    };
     place();
     vv.addEventListener("resize", onResize);
+    vv.addEventListener("scroll", onScroll);
+    window.addEventListener("scroll", onScroll);
     return () => {
       vv.removeEventListener("resize", onResize);
+      vv.removeEventListener("scroll", onScroll);
+      window.removeEventListener("scroll", onScroll);
       window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
     };
   }, [ref, onInset]);
   return kb;
