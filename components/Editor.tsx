@@ -548,6 +548,15 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
     // place while you work on it; let this one go to the top once it closes.
     updateNote(id, {});
     unfreeze(id);
+    // Pinned notes with a set position (Tidy with AI, Move up/down) ignore
+    // dates, so give this one the first position too.
+    const live = getState().notes;
+    const pins = [...live.values()].filter((x) => x.pinned && !x.deleted && !x.archived);
+    if (n?.pinned && pins.some((x) => x.pinOrder != null)) {
+      const list = orderPinned(pins.sort(byDate(prefs.sort))).map((x) => x.id).filter((x) => x !== id);
+      list.unshift(id);
+      for (const [nid, pinOrder] of pinOrderPatches(list, live)) updateNote(nid, { pinOrder }, { touch: false });
+    }
     toast("Moved to the top");
   };
 
