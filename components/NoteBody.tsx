@@ -8,6 +8,7 @@ import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { bidiHitTest, bidiKeys, bidiLayout, readingRoom, scrollCaretIntoView } from "@/lib/editorKit";
 import { dictationField } from "@/lib/dictationEditor";
+import { imageFiles } from "@/lib/images";
 import { livePreview, markdownHighlight } from "@/lib/livePreview";
 
 let applyBodyEditable: (on: boolean) => void = () => {};
@@ -56,12 +57,14 @@ export function useEditSurface(): EditSurface {
 interface Props {
   initial: string;
   onChange: (text: string) => void;
-  onWikilink: (target: string) => void;
+  onWikilink: (target: string, opts?: { newTab?: boolean }) => void;
   onModEnter: () => void;
+  /** Pictures pasted or dropped into the body, and where they go. */
+  onImages?: (files: File[], at: number) => void;
   onReady: (view: EditorView | null) => void;
 }
 
-type Callbacks = Pick<Props, "onChange" | "onWikilink" | "onModEnter">;
+type Callbacks = Pick<Props, "onChange" | "onWikilink" | "onModEnter" | "onImages">;
 
 /** Everything the note body is made of. `cb` is read at call time, so it can change under a live editor. */
 function bodyExtensions(editable: Compartment, cb: Callbacks): Extension[] {
@@ -79,8 +82,24 @@ function bodyExtensions(editable: Compartment, cb: Callbacks): Extension[] {
     // lists/checklists on Enter and removes empty markers on Backspace.
     markdown({ base: markdownLanguage }),
     syntaxHighlighting(markdownHighlight),
-    livePreview({ onWikilink: (t) => cb.onWikilink(t) }),
+    livePreview({ onWikilink: (t, o) => cb.onWikilink(t, o) }),
     dictationField,
+    EditorView.domEventHandlers({
+      paste(e, view) {
+        const files = imageFiles(e.clipboardData);
+        if (!files.length || !cb.onImages) return false;
+        e.preventDefault();
+        cb.onImages(files, view.state.selection.main.head);
+        return true;
+      },
+      drop(e, view) {
+        const files = imageFiles(e.dataTransfer);
+        if (!files.length || !cb.onImages) return false;
+        e.preventDefault();
+        cb.onImages(files, view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head);
+        return true;
+      },
+    }),
     bidiLayout(),
     bidiHitTest(),
     readingRoom(),
@@ -144,12 +163,12 @@ export function prewarmEditor() {
  * The note body: one always-editable CodeMirror editor with live preview, so a tap
  * puts the cursor exactly there (no separate view/edit modes).
  */
-export function NoteBody({ initial, onChange, onWikilink, onModEnter, onReady }: Props) {
+export function NoteBody({ initial, onChange, onWikilink, onModEnter, onImages, onReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Latest callbacks without re-creating the editor.
-  const cb = useRef({ onChange, onWikilink, onModEnter });
+  const cb = useRef({ onChange, onWikilink, onModEnter, onImages });
   useEffect(() => {
-    cb.current = { onChange, onWikilink, onModEnter };
+    cb.current = { onChange, onWikilink, onModEnter, onImages };
   });
 
   useLayoutEffect(() => {
@@ -160,8 +179,9 @@ export function NoteBody({ initial, onChange, onWikilink, onModEnter, onReady }:
         doc: initial,
         extensions: bodyExtensions(editable, {
           onChange: (text) => cb.current.onChange(text),
-          onWikilink: (t) => cb.current.onWikilink(t),
+          onWikilink: (t, o) => cb.current.onWikilink(t, o),
           onModEnter: () => cb.current.onModEnter(),
+          onImages: (f, at) => cb.current.onImages?.(f, at),
         }),
       }),
     });

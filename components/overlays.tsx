@@ -395,14 +395,28 @@ function DialogView({ d, close }: { d: Dialog; close: () => void }) {
 }
 
 /** Bottom sheet on phones, centered card on desktop. */
-export function Sheet({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Sheet({
+  title,
+  onClose,
+  children,
+  wide = false,
+  hidden = false,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  /** Kept mounted but out of sight (e.g. while a note opened from it is showing). */
+  hidden?: boolean;
+}) {
   useEffect(() => {
+    if (hidden) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, hidden]);
   return createPortal(
-    <div className="sheet-backdrop" onClick={onClose}>
+    <div className="sheet-backdrop" onClick={onClose} hidden={hidden}>
       <div className={`sheet${wide ? " wide" : ""}`} role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-grip" />
         <div className="sheet-head">{title}</div>

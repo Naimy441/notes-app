@@ -133,7 +133,7 @@ md.core.ruler.after("inline", "task_lists", (state: StateCore) => {
   }
 });
 
-// Wikilinks (from the original import): [[Target]] or [[Target|Alias]].
+// Wikilinks: [[Target]], [[Target|Alias]] or [[id:NOTE_ID|Alias]] (see docs/wikilinks.md).
 md.inline.ruler.before("link", "wikilink", (state: StateInline, silent: boolean) => {
   const src = state.src;
   const start = state.pos;
@@ -145,7 +145,8 @@ md.inline.ruler.before("link", "wikilink", (state: StateInline, silent: boolean)
   if (!silent) {
     const [target, alias] = inner.split("|");
     const tok = state.push("html_inline", "", 0);
-    const label = (alias ?? target.split("/").pop() ?? target).replace(/#.*/, "") || target;
+    const fallback = /^id:/i.test(target.trim()) ? "linked note" : target.split("/").pop();
+    const label = (alias ?? fallback ?? target).replace(/#.*/, "") || target;
     tok.content = `<a class="wikilink" data-wikilink="${escapeAttr(target.replace(/#.*/, ""))}">${md.utils.escapeHtml(label)}</a>`;
   }
   state.pos = end + 2;
@@ -158,6 +159,17 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   tokens[idx].attrSet("target", "_blank");
   tokens[idx].attrSet("rel", "noopener noreferrer");
   return defaultLinkOpen(tokens, idx, options, env, self);
+};
+
+// Images: `img:<id>` pictures live in Firestore (lib/images.ts); the card fills
+// in their source after rendering. Web images keep their URL.
+md.renderer.rules.image = (tokens, idx) => {
+  const t = tokens[idx];
+  const src = String(t.attrGet("src") ?? "");
+  const alt = escapeAttr(t.content ?? "");
+  if (src.startsWith("img:")) return `<img class="md-img" alt="${alt}" data-img="${escapeAttr(src)}" loading="lazy">`;
+  if (/^https?:\/\//i.test(src)) return `<img class="md-img" alt="${alt}" src="${escapeAttr(src)}" loading="lazy" referrerpolicy="no-referrer">`;
+  return alt;
 };
 
 const cache = new Map<string, string>();

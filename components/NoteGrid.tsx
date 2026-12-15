@@ -81,7 +81,7 @@ interface Props {
   dateKey: SortKey;
   terms?: string[];
   onOpen: (id: string, el: HTMLElement) => void;
-  onWikilink: (target: string) => void;
+  onWikilink: (target: string, opts?: { newTab?: boolean }) => void;
 }
 
 export function NoteGrid({ notes, resetKey, showFolder = false, dateKey, terms, onOpen, onWikilink }: Props) {

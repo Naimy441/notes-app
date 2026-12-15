@@ -2360,3 +2360,232 @@ input[type="search"]::-webkit-search-decoration {
 .chip svg {
   flex: none;
 }
+
+/* ───────────────────────── dates ───────────────────────── */
+
+.card-meta .chip.due,
+.chip.due {
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.chip.due.past,
+.due-chip.past .due-chip-date,
+.editor-date.past {
+  color: var(--danger);
+}
+.coming-up {
+  margin-bottom: 6px;
+}
+.coming-up-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 4px 8px;
+  margin: 0 -4px;
+  scrollbar-width: none;
+}
+.coming-up-row::-webkit-scrollbar {
+  display: none;
+}
+.due-chip {
+  flex: none;
+  display: grid;
+  gap: 3px;
+  width: 190px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--card, var(--field));
+  border: 1px solid var(--border);
+  text-align: start;
+  transition:
+    background 0.15s,
+    transform 0.15s var(--ease);
+}
+.due-chip[style*="--note-color"] {
+  border-color: var(--note-color);
+}
+.due-chip:hover {
+  background: var(--field-hover);
+}
+.due-chip:active {
+  transform: scale(0.97);
+}
+.due-chip-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.due-chip-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.upcoming-group.past .section-label {
+  color: var(--danger);
+}
+.empty-hint {
+  max-width: 340px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.editor-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.editor-date small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.editor-date + .editor-meta {
+  display: block;
+}
+.date-sheet {
+  display: grid;
+  gap: 14px;
+  padding: 4px 20px 0;
+}
+.date-sheet .filing-actions {
+  margin: 4px -20px 0;
+  flex-wrap: wrap;
+}
+.date-found {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.field input {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--field);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  color-scheme: light dark;
+}
+.field-row input {
+  flex: 1;
+}
+
+/* ───────────────────────── images ───────────────────────── */
+
+.cm-image {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  margin: 6px 0;
+  border-radius: 12px;
+  background: var(--field);
+  cursor: pointer;
+}
+.cm-image:not([src]) {
+  width: 100%;
+  height: 160px;
+}
+.cm-image.missing,
+.md-img.missing {
+  height: 40px;
+  opacity: 0.5;
+}
+.md-img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  border-radius: 10px;
+  margin: 4px 0;
+  background: var(--field);
+}
+.md-img:not([src]) {
+  width: 100%;
+  height: 120px;
+}
+
+/* ───────────────────────── note links in sheets, pins ───────────────────────── */
+
+.note-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.note-link:hover {
+  color: var(--link);
+  text-decoration-color: currentColor;
+}
+.filing-peek {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pin-row {
+  gap: 4px;
+}
+.pin-rank {
+  flex: none;
+  width: 22px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  margin-inline-end: 6px;
+}
+.pin-reason {
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pin-row button:disabled {
+  opacity: 0.3;
+}
+.btn.sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  gap: 5px;
+  flex: none;
+}
+.tidy-pins {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.sheet-backdrop[hidden] {
+  display: none;
+}
+.card-meta .chip.due {
+  margin-left: auto;
+}

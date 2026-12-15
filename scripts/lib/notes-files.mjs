@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { cert, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import YAML from "yaml";
+import { noteFileName } from "../../lib/wikilinks.mjs";
 
 export const PROJECT_ID = "note-d7ce7";
 export const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -47,36 +48,18 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** Untitled notes are named after their creation time, like Google Keep's export. */
 const UNTITLED_RE = new RegExp(`^(${MONTHS.join("|")}) \\d{1,2}, \\d{4}, \\d{1,2}\\.\\d{2} [AP]M( \\d+)?$`);
 /** Frontmatter keys this app owns; everything else is preserved as-is in `fm`. */
-const OWN_KEYS = ["id", "title", "pinned", "archived", "color", "created", "modified", "tags", "tag"];
+const OWN_KEYS = ["id", "title", "pinned", "archived", "color", "due", "pin_order", "created", "modified", "tags", "tag"];
 /** "#rrggbb" (or "rrggbb", since an unquoted "#…" in YAML is a comment) → "#rrggbb"; anything else → null. */
 const hexColor = (v) => {
   const m = /^#?([0-9a-f]{6})$/i.exec(typeof v === "string" ? v.trim() : "");
   return m ? `#${m[1].toLowerCase()}` : null;
 };
 
-function dateName(ms) {
-  const d = new Date(ms);
-  const h = d.getHours() % 12 || 12;
-  const m = String(d.getMinutes()).padStart(2, "0");
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}, ${h}.${m} ${d.getHours() < 12 ? "AM" : "PM"}`;
-}
-
-const safeName = (s) =>
-  s
-    .replace(/[/\\:]/g, "-")
-    .replace(/[\u0000-\u001f]/g, "")
-    .replace(/^\.+/, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120)
-    .trim();
-
 /** File name (without .md) for a note, and whether the title must also go in frontmatter. */
 export function fileBaseName(note) {
   const title = (note.title ?? "").trim();
-  if (!title) return { base: dateName(note.createdAt || Date.now()), titleInFm: false };
-  const base = safeName(title) || "Untitled";
-  return { base, titleInFm: base !== title };
+  const base = noteFileName(note);
+  return { base, titleInFm: !!title && base !== title };
 }
 
 export function serializeNote(note, { titleInFm }) {
@@ -92,6 +75,8 @@ export function serializeNote(note, { titleInFm }) {
   if (note.pinned) head.pinned = true;
   if (note.archived) head.archived = true;
   if (note.color) head.color = note.color;
+  if (typeof note.due === "string") head.due = note.due;
+  if (typeof note.pinOrder === "number") head.pin_order = note.pinOrder;
   if (note.createdAt) head.created = new Date(note.createdAt).toISOString();
   if (note.updatedAt) head.modified = new Date(note.updatedAt).toISOString();
   const data = { ...head, ...extra };
@@ -115,6 +100,14 @@ export function stripAnnotations(body) {
     if (!skipping) out.push(line);
   }
   return out.join("\n").replace(/\s+$/, "") + "\n";
+}
+
+/** Frontmatter `due`: "YYYY-MM-DD", "YYYY-MM-DDTHH:mm", or "" for "no date" (see lib/dates.ts). */
+function dueValue(v) {
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v !== "string") return null;
+  const s = v.trim().replace(" ", "T");
+  return s === "" || /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(s) ? s : null;
 }
 
 const toMs = (v) => {
@@ -151,6 +144,8 @@ export function parseNoteFile(rel, content, stat) {
     pinned: data.pinned === true || tags.includes("Keep/Pinned"),
     archived: data.archived === true || tags.includes("Keep/Archived"),
     color: hexColor(data.color),
+    due: dueValue(data.due),
+    pinOrder: typeof data.pin_order === "number" && Number.isFinite(data.pin_order) ? data.pin_order : null,
     deleted: false,
     createdAt: toMs(data.created) ?? Math.round(birth),
     updatedAt: toMs(data.modified) ?? Math.round(stat.mtimeMs),
@@ -205,6 +200,9 @@ export function contentHash(n) {
     normFm(n.fm),
     n.createdAt ?? 0,
     ...(n.color ? [n.color] : []),
+    // Likewise appended only when set.
+    ...(typeof n.due === "string" ? [`due:${n.due}`] : []),
+    ...(typeof n.pinOrder === "number" ? [`pin:${n.pinOrder}`] : []),
   ]);
   return createHash("sha1").update(key).digest("hex");
 }
@@ -280,7 +278,8 @@ export async function downloadTo(db, dir, { includeTrash = false } = {}) {
     const needsTitle = titleInFm || (!!n.title && path.posix.basename(rel, ".md") !== base);
     fs.writeFileSync(abs, serializeNote(n, { titleInFm: needsTitle }));
     if (n.updatedAt) fs.utimesSync(abs, new Date(n.updatedAt), new Date(n.updatedAt));
-    if (!n.deleted) manifest.notes[doc.id] = { updatedAt: n.updatedAt ?? 0, hash: contentHash(n) };
+    // `path` is the note's stored import path, kept so link tools resolve [[links]] exactly as the app does.
+    if (!n.deleted) manifest.notes[doc.id] = { updatedAt: n.updatedAt ?? 0, hash: contentHash(n), path: n.path ?? null };
     written++;
   }
   fs.writeFileSync(path.join(dir, MANIFEST), JSON.stringify(manifest));

@@ -67,7 +67,14 @@ for (const n of c.edited) {
   const bodyChanged = textChanged({ body: n.body }, { body: base.body });
   const flagsChanged = !!base.pinned !== n.pinned || !!base.archived !== n.archived;
   const colorChanged = (base.color ?? null) !== n.color;
-  const notes = [flagsChanged && `${n.pinned ? "pinned" : "unpinned"}${n.archived ? ", archived" : ""}`, colorChanged && `color ${n.color ?? "removed"}`].filter(Boolean);
+  const dueChanged = (base.due ?? null) !== n.due;
+  const orderChanged = (base.pinOrder ?? null) !== n.pinOrder;
+  const notes = [
+    flagsChanged && `${n.pinned ? "pinned" : "unpinned"}${n.archived ? ", archived" : ""}`,
+    colorChanged && `color ${n.color ?? "removed"}`,
+    dueChanged && `date ${n.due === "" ? "turned off" : (n.due ?? "removed")}`,
+    orderChanged && `pin order ${n.pinOrder ?? "removed"}`,
+  ].filter(Boolean);
   if (bodyChanged || notes.length) lines.edited.push(`${rel}${notes.length ? ` (${notes.join("; ")})` : ""}`);
 }
 

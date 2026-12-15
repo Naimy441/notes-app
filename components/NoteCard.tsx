@@ -1,12 +1,15 @@
 "use client";
 
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { dateGroup, dateLabel, noteDate } from "@/lib/dates";
 import { baseName, shortDate } from "@/lib/derive";
 import { freeze } from "@/lib/freeze";
+import { hydrateImages } from "@/lib/images";
+import { prepareWikilinkAnchor } from "@/lib/linkHref";
 import { previewSource, renderMarkdown, toggleTaskLine } from "@/lib/markdown";
 import { updateNote } from "@/lib/store";
 import type { Note, SortKey } from "@/lib/types";
-import { CheckIcon, FolderIcon, PinFilledIcon, PinIcon } from "./icons";
+import { CalendarIcon, CheckIcon, FolderIcon, PinFilledIcon, PinIcon } from "./icons";
 import { useSelect } from "./select";
 
 export const PREVIEW_CHARS = 1200;
@@ -21,7 +24,7 @@ interface Props {
   dateKey: SortKey;
   terms?: string[];
   onOpen: (id: string, el: HTMLElement) => void;
-  onWikilink: (target: string) => void;
+  onWikilink: (target: string, opts?: { newTab?: boolean }) => void;
 }
 
 export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, animate, showFolder, dateKey, terms, onOpen, onWikilink }: Props) {
@@ -32,6 +35,7 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
   const suppressClick = useRef(false);
   const src = useMemo(() => previewSource(note.body, PREVIEW_CHARS), [note.body]);
   const html = useMemo(() => renderMarkdown(src, `${note.id}:${note.updatedAt}`), [src, note.id, note.updatedAt]);
+  const due = note.deleted ? null : noteDate(note);
   const clipped = note.body.length > 520 || note.body.split("\n", 16).length > 14;
   const termKey = terms?.join("\u0000") ?? "";
 
@@ -40,6 +44,7 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
     if (!el) return;
     if (el.querySelector("mark.hit")) el.innerHTML = html; // drop marks from a previous query
     if (termKey) highlight(el, termKey.split("\u0000"));
+    hydrateImages(el);
   }, [html, termKey]);
 
   const clearPress = () => {
@@ -49,6 +54,7 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    prepareWikilinkAnchor(e.target); // before a long-press menu reads the link
     if (e.button !== 0 || select?.on) return;
     const t = e.target as HTMLElement;
     if (t.closest("button, a, input")) return;
@@ -80,6 +86,14 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
     if (select?.on) {
       e.preventDefault();
       select.toggle(note.id);
+      return;
+    }
+    const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a.wikilink");
+    if (link && (e.metaKey || e.ctrlKey || e.shiftKey)) {
+      // ⌘/Ctrl/Shift-click on a note link: the browser opens its href in a new tab or window.
+      prepareWikilinkAnchor(link);
+      e.stopPropagation();
+      if (!link.hasAttribute("href")) e.preventDefault();
       return;
     }
     // ⌘/Ctrl-click starts (or extends) a selection on desktop.
@@ -126,6 +140,10 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
       onPointerUp={clearPress}
       onPointerCancel={clearPress}
       onClick={onClick}
+      // Note links get their real URL before the browser needs it: middle-click,
+      // right-click → Open in new tab, and long-press menus.
+      onMouseOver={(e) => prepareWikilinkAnchor(e.target)}
+      onContextMenu={(e) => prepareWikilinkAnchor(e.target)}
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key !== "Enter" || e.target !== ref.current) return;
@@ -143,7 +161,7 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
         aria-label={note.pinned ? "Unpin" : "Pin"}
         onClick={(e) => {
           e.stopPropagation();
-          updateNote(note.id, { pinned: !note.pinned }, { touch: false });
+          updateNote(note.id, { pinned: !note.pinned, pinOrder: null }, { touch: false });
         }}
       >
         {note.pinned ? <PinFilledIcon size={18} /> : <PinIcon size={18} />}
@@ -164,7 +182,14 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
             </span>
           </span>
         )}
-        <time>{shortDate(note[dateKey])}</time>
+        {due && (
+          <span className={`chip due${dateGroup(due) === "Past due" ? " past" : ""}`} title={due.source === "text" ? `From “${due.match}” in the note` : "Date"}>
+            <CalendarIcon size={12} />
+            <span className="chip-text">{dateLabel(due)}</span>
+          </span>
+        )}
+        {/* With a date showing, the edit time would crowd out the folder name. */}
+        {!due && <time>{shortDate(note[dateKey])}</time>}
       </footer>
     </article>
   );

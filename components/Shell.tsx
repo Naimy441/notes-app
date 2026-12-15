@@ -6,10 +6,13 @@ import { flushSync } from "react-dom";
 import { baseName, buildFolderTree, byDate, countSubfolders, makeHue, parentOf, recentInFolder, searchFolders, searchNotes, searchTerms } from "@/lib/derive";
 import { clearFrozen, freeze, holdContent, presentNote, releaseContent, useFrozen, useHeld } from "@/lib/freeze";
 import { setPref, usePrefs } from "@/lib/prefs";
-import { back, navigate, useRoute, type Route } from "@/lib/router";
+import { back, getRoute, isLinkedEntry, navigate, noteUrl, useRoute, type Route } from "@/lib/router";
 import { createFolder, deleteFolder, getState, purgeNotes, renameFolder, updateNote, useStore, type StoreState } from "@/lib/store";
 import type { FolderNode, Note } from "@/lib/types";
 import { MorphSurface, canMorphNote } from "@/lib/vt";
+import { resolveWikilink } from "@/lib/wikilinks.mjs";
+import { startOfDay, upcomingNotes } from "@/lib/dates";
+import { orderPinned } from "@/lib/pins";
 import { Editor } from "./Editor";
 import { prewarmEditor } from "./NoteBody";
 import { FolderCard } from "./FolderCard";
@@ -32,12 +35,15 @@ import {
   PlusIcon,
   RenameIcon,
   SearchIcon,
+  SparkIcon,
   TrashIcon,
 } from "./icons";
 import { GridSkeleton, NoteGrid } from "./NoteGrid";
 import { OverlayHost, confirm, menu, prompt, toast } from "./overlays";
 import { SelectProvider, type SelectApi } from "./select";
 import { Sidebar } from "./Sidebar";
+import { ComingUp, UpcomingView } from "./Upcoming";
+import { PinsSheet } from "./PinsSheet";
 
 interface Props {
   user: User | null;
@@ -64,14 +70,28 @@ export function Shell({ user, onSignOut }: Props) {
   const hue = useMemo(() => makeHue(tree), [tree]);
   const folderPaths = useMemo(() => [...tree.keys()].filter(Boolean), [tree]);
   const live = useMemo(() => allNotes.filter((n) => !n.deleted && !n.archived).sort(byDate(sort, frozen)), [allNotes, sort, frozen]);
+  // Dates are relative to today; re-read when the app comes back to the front.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const wake = () => document.visibilityState === "visible" && setNow(Date.now());
+    document.addEventListener("visibilitychange", wake);
+    const t = window.setInterval(() => setNow(Date.now()), 10 * 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", wake);
+      window.clearInterval(t);
+    };
+  }, []);
+  const today = startOfDay(now);
+  const dated = useMemo(() => upcomingNotes(allNotes, now), [allNotes, today]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(
     () => ({
+      upcoming: dated.length,
       notes: live.length,
       archive: allNotes.filter((n) => n.archived && !n.deleted).length,
       trash: allNotes.filter((n) => n.deleted).length,
       unfiled: allNotes.filter((n) => !n.deleted && n.folder === "").length,
     }),
-    [allNotes, live],
+    [allNotes, live, dated],
   );
 
   // ── editor open/close ─────────────────────────────────────────────────────
@@ -144,6 +164,12 @@ export function Shell({ user, onSignOut }: Props) {
 
   const closeEditor = useCallback(() => {
     if (closingNow.current) return;
+    // A note opened from a link in another note: step back to that note
+    // (the editor stays open and shows it) instead of closing.
+    if (isLinkedEntry()) {
+      history.back();
+      return;
+    }
     closingNow.current = true;
     window.clearTimeout(coverTimer.current);
     const id = realId.current;
@@ -186,6 +212,12 @@ export function Shell({ user, onSignOut }: Props) {
   if (prevOpen !== openId) {
     setPrevOpen(openId);
     if (openId && openId !== createdId) setEditorKey(openId);
+    if (openId && prevOpen) {
+      // Switched straight to another note (a link, or Back to the note that
+      // linked here): drop any half-finished close and the card morph.
+      setClosing(false);
+      setFromCard(false);
+    }
     if (!openId) {
       setClosing(false);
       setFromCard(false);
@@ -201,16 +233,27 @@ export function Shell({ user, onSignOut }: Props) {
   }, []);
 
   // Stable, so holding or releasing a note's content doesn't re-render every card.
-  const openWikilink = useCallback((target: string) => {
-    const notes = [...getState().notes.values()];
-    const t = target.trim().toLowerCase();
-    const name = t.split("/").pop()!.replace(/\.md$/, "");
-    const hit =
-      notes.find((n) => !n.deleted && n.path?.toLowerCase().replace(/\.md$/, "").endsWith(t)) ??
-      notes.find((n) => !n.deleted && n.title.toLowerCase() === name);
-    if (hit) navigate({ note: hit.id });
-    else toast(`No note named “${target}”`);
-  }, []);
+  const openWikilink = useCallback(
+    (target: string, opts?: { newTab?: boolean }) => {
+      const hit = resolveWikilink(getState().notes.values(), target);
+      if (!hit) {
+        toast(/^id:/i.test(target.trim()) ? "That note no longer exists" : `No note named “${target}”`);
+        return;
+      }
+      const id = hit.note.id;
+      if (opts?.newTab) {
+        window.open(noteUrl(id), "_blank", "noopener");
+        return;
+      }
+      const from = getRoute().note;
+      if (!from) return openNote(id); // a link in a card: open like tapping the card
+      if (from === id) return;
+      freeze(hit.note);
+      holdContent(hit.note);
+      navigate({ note: id }, { linked: true });
+    },
+    [openNote],
+  );
 
   // ── search ────────────────────────────────────────────────────────────────
   const searching = route.q !== null;
@@ -344,6 +387,7 @@ export function Shell({ user, onSignOut }: Props) {
   }, [openId]);
 
   const [filing, setFiling] = useState(false);
+  const [tidyingPins, setTidyingPins] = useState(false);
 
   // ── chrome ────────────────────────────────────────────────────────────────
   const [drawer, setDrawer] = useState<"open" | "closing" | null>(null);
@@ -479,7 +523,14 @@ export function Shell({ user, onSignOut }: Props) {
       />
     );
   } else if (route.view === "notes") {
-    content = <PinnedAndOthers notes={live} resetKey="notes" showFolder gridProps={gridProps} empty="Notes you add appear here" />;
+    content = (
+      <>
+        <ComingUp dated={dated} now={now} onOpen={openNote} />
+        <PinnedAndOthers notes={live} resetKey="notes" showFolder gridProps={gridProps} empty="Notes you add appear here" onTidyPins={() => setTidyingPins(true)} />
+      </>
+    );
+  } else if (route.view === "upcoming") {
+    content = <UpcomingView dated={dated} now={now} gridProps={gridProps} />;
   } else if (route.view === "folders") {
     content = (
       <FolderView
@@ -706,7 +757,9 @@ export function Shell({ user, onSignOut }: Props) {
         />
       )}
 
-      {filing && <FilingSheet tree={tree} hue={hue} notes={allNotes} onClose={() => setFiling(false)} />}
+      {/* Hidden, not closed, while a note opened from them is showing; Back returns to them as they were. */}
+      {filing && <FilingSheet tree={tree} hue={hue} notes={allNotes} hidden={!!openId} onOpenNote={openNote} onClose={() => setFiling(false)} />}
+      {tidyingPins && <PinsSheet notes={live} hidden={!!openId} onOpenNote={openNote} onClose={() => setTidyingPins(false)} />}
 
       <OverlayHost />
     </div>
@@ -719,7 +772,7 @@ export function Shell({ user, onSignOut }: Props) {
 type GridProps = {
   dateKey: "updatedAt" | "createdAt";
   onOpen: (id: string, el: HTMLElement) => void;
-  onWikilink: (t: string) => void;
+  onWikilink: (t: string, opts?: { newTab?: boolean }) => void;
 };
 
 function Empty({ icon, text }: { icon: React.ReactNode; text: string }) {
@@ -737,14 +790,19 @@ function PinnedAndOthers({
   showFolder,
   gridProps,
   empty,
+  onTidyPins,
 }: {
   notes: Note[];
   resetKey: string;
   showFolder?: boolean;
   gridProps: GridProps;
   empty?: string;
+  onTidyPins?: () => void;
 }) {
-  const pinned = useMemo(() => notes.filter((n) => n.pinned), [notes]);
+  const pinned = useMemo(() => orderPinned(notes.filter((n) => n.pinned)), [notes]);
+  // The grid keeps cards in their columns while a view is open; a new pin
+  // order should lay the pinned cards out afresh in that order.
+  const pinKey = useMemo(() => pinned.map((n) => (n.pinOrder == null ? "" : `${n.id}:${n.pinOrder}`)).join(","), [pinned]);
   const others = useMemo(() => notes.filter((n) => !n.pinned), [notes]);
   const { pinnedCollapsed } = usePrefs();
   if (!notes.length) return empty ? <Empty icon={<NotesIcon size={72} />} text={empty} /> : null;
@@ -769,8 +827,14 @@ function PinnedAndOthers({
               Pinned
               <span className="section-count">{pinned.length}</span>
             </button>
+            {onTidyPins && pinned.length > 1 && (
+              <button className="text-btn tidy-pins" onClick={onTidyPins} title="Unpin and reorder pinned notes with AI">
+                <SparkIcon size={15} />
+                Tidy with AI
+              </button>
+            )}
           </div>
-          {!folded && <NoteGrid notes={pinned} resetKey={resetKey + ":p"} showFolder={showFolder} {...gridProps} />}
+          {!folded && <NoteGrid notes={pinned} resetKey={`${resetKey}:p:${pinKey}`} showFolder={showFolder} {...gridProps} />}
         </>
       )}
       {others.length > 0 && (

@@ -173,3 +173,18 @@ export function BrandGlyph({ size = 20 }: { size?: number }) {
     </svg>
   );
 }
+export const CalendarIcon = make(
+  <>
+    <rect x="4" y="5.5" width="16" height="14.5" rx="2.5" />
+    <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
+  </>,
+);
+export const ImageIcon = make(
+  <>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="m4 17.5 4.5-4.5 3.5 3.5 3-3 5 5" />
+  </>,
+);
+export const ArrowUpIcon = make(<path d="M12 19V5m-6 6 6-6 6 6" />);
+export const ArrowDownIcon = make(<path d="M12 5v14m-6-6 6 6 6-6" />);

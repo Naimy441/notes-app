@@ -5,14 +5,14 @@ import { applyTheme, setPref, usePrefs } from "@/lib/prefs";
 import { navigate, type Route } from "@/lib/router";
 import type { FolderNode, ThemePref } from "@/lib/types";
 import { themeTransition } from "@/lib/vt";
-import { ArchiveIcon, FolderIcon, LogoutIcon, MoonIcon, NotesIcon, SparkIcon, SunIcon, SystemIcon, TrashIcon } from "./icons";
+import { ArchiveIcon, CalendarIcon, FolderIcon, LogoutIcon, MoonIcon, NotesIcon, SparkIcon, SunIcon, SystemIcon, TrashIcon } from "./icons";
 import { confirm } from "./overlays";
 
 interface Props {
   route: Route;
   tree: Map<string, FolderNode>;
   hue: (path: string) => number;
-  counts: { notes: number; archive: number; trash: number; unfiled: number };
+  counts: { notes: number; upcoming: number; archive: number; trash: number; unfiled: number };
   user: User | null;
   onNavigate?: () => void;
   onFile: () => void;
@@ -46,6 +46,11 @@ export function Sidebar({ route, tree, hue, counts, user, onNavigate, onFile, on
         <NotesIcon size={21} />
         <span>Notes</span>
         <small>{counts.notes}</small>
+      </button>
+      <button className={`nav-item${route.view === "upcoming" ? " active" : ""}`} onClick={() => go({ view: "upcoming" })}>
+        <CalendarIcon size={21} />
+        <span>Upcoming</span>
+        <small>{counts.upcoming || ""}</small>
       </button>
       <button
         className={`nav-item${route.view === "folders" && !route.folder ? " active" : ""}`}

@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { baseName } from "@/lib/derive";
 import { getAuthInstance } from "@/lib/firebase";
 import { filingPayload, noteLabel, sanitizePlacements } from "@/lib/filing";
+import { noteUrl } from "@/lib/router";
 import { getState, updateNote } from "@/lib/store";
 import type { FolderNode, Note } from "@/lib/types";
 import { SparkIcon } from "./icons";
@@ -13,6 +14,9 @@ interface Props {
   tree: Map<string, FolderNode>;
   hue: (path: string) => number;
   notes: Note[];
+  /** True while a note opened from this sheet is showing. */
+  hidden?: boolean;
+  onOpenNote: (id: string) => void;
   onClose: () => void;
 }
 
@@ -35,7 +39,7 @@ type Row = { id: string; folder: string | null; include: boolean };
  * Lists every folder and every note that isn't in one, asks the AI where each
  * note belongs, and lets you adjust the suggestions before anything moves.
  */
-export function FilingSheet({ tree, hue, notes, onClose }: Props) {
+export function FilingSheet({ tree, hue, notes, hidden, onOpenNote, onClose }: Props) {
   const folders = useMemo(() => allFolders(tree), [tree]);
   const unfiled = useMemo(
     () => notes.filter((n) => !n.deleted && n.folder === "").sort((a, b) => b.updatedAt - a.updatedAt),
@@ -105,7 +109,7 @@ export function FilingSheet({ tree, hue, notes, onClose }: Props) {
   ));
 
   return (
-    <Sheet title="File notes with AI" onClose={close} wide>
+    <Sheet title="File notes with AI" onClose={close} wide hidden={hidden}>
       <p className="filing-intro">
         {unfiled.length
           ? `${unfiled.length} ${unfiled.length === 1 ? "note isn't" : "notes aren't"} in a folder. The AI suggests one of your ${folders.length} folders for each; nothing moves until you confirm.`
@@ -119,10 +123,7 @@ export function FilingSheet({ tree, hue, notes, onClose }: Props) {
             return (
               <label key={r.id} className={`filing-row${r.include ? "" : " off"}`}>
                 <input type="checkbox" checked={r.include} disabled={!r.folder} onChange={(e) => update(r.id, { include: e.target.checked })} />
-                <span className="filing-note" dir="auto">
-                  {noteLabel(n)}
-                  {n.archived && <small className="filing-tag">Archived</small>}
-                </span>
+                <NoteName note={n} onOpen={onOpenNote} />
                 <select
                   className="filing-select"
                   value={r.folder ?? ""}
@@ -140,10 +141,7 @@ export function FilingSheet({ tree, hue, notes, onClose }: Props) {
             {unfiled.length > 0 && <div className="filing-heading">Unfiled notes</div>}
             {unfiled.map((n) => (
               <div key={n.id} className="filing-row static">
-                <span className="filing-note" dir="auto">
-                  {noteLabel(n)}
-                  {n.archived && <small className="filing-tag">Archived</small>}
-                </span>
+                <NoteName note={n} onOpen={onOpenNote} />
               </div>
             ))}
             <div className="filing-heading">Your folders</div>
@@ -183,5 +181,36 @@ export function FilingSheet({ tree, hue, notes, onClose }: Props) {
         )}
       </div>
     </Sheet>
+  );
+}
+
+/** A note's name as a link that opens it (Back returns here), with a peek at its text. */
+export function NoteName({ note, onOpen, extra }: { note: Note; onOpen: (id: string) => void; extra?: React.ReactNode }) {
+  const label = noteLabel(note);
+  const peek = note.title.trim()
+    ? note.body
+        .replace(/[#>*_`~\[\]|-]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 90)
+    : "";
+  return (
+    <span className="filing-note" dir="auto">
+      <a
+        href={noteUrl(note.id)}
+        className="note-link"
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // new tab/window: the browser's
+          e.preventDefault();
+          e.stopPropagation();
+          onOpen(note.id);
+        }}
+      >
+        {label}
+      </a>
+      {note.archived && <small className="filing-tag">Archived</small>}
+      {extra}
+      {peek && <small className="filing-peek">{peek}</small>}
+    </span>
   );
 }

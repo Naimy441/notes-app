@@ -7,6 +7,7 @@
 import type { SyntaxNode } from "@lezer/common";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, StateField, type Extension, Range, Text } from "@codemirror/state";
+import { loadInto } from "./images";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { HighlightStyle } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
@@ -57,6 +58,33 @@ class BulletWidget extends WidgetType {
   }
 }
 const bullet = Decoration.replace({ widget: new BulletWidget() });
+
+/** A picture, `![alt](img:<id>)` or `![alt](https://…)`, shown whenever the caret is off its line. */
+class ImageWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly alt: string,
+  ) {
+    super();
+  }
+  eq(other: ImageWidget) {
+    return other.src === this.src && other.alt === this.alt;
+  }
+  toDOM(view: EditorView) {
+    const img = document.createElement("img");
+    img.className = "cm-image";
+    img.alt = this.alt;
+    img.draggable = false;
+    loadInto(img, this.src, () => view.requestMeasure());
+    return img;
+  }
+  get estimatedHeight() {
+    return 220;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
 const hide = Decoration.replace({});
 
 type Align = "left" | "center" | "right";
@@ -321,6 +349,17 @@ function build(view: EditorView): { decorations: DecorationSet; atomic: Decorati
             }
             return;
           }
+          case "Image": {
+            const url = node.node.getChild("URL");
+            if (!url || isActive(node.from)) return false;
+            const src = state.sliceDoc(url.from, url.to);
+            const marks = node.node.getChildren("LinkMark");
+            const alt = marks.length >= 2 ? state.sliceDoc(marks[0].to, marks[1].from) : "";
+            const deco = Decoration.replace({ widget: new ImageWidget(src, alt) }).range(node.from, node.to);
+            out.push(deco);
+            atomic.push(deco);
+            return false;
+          }
           case "Link": {
             const url = node.node.getChild("URL");
             const marks = node.node.getChildren("LinkMark");
@@ -391,15 +430,17 @@ const livePreviewPlugin = ViewPlugin.fromClass(
  * Tapping a rendered link opens it. On the line being edited (where the raw
  * Markdown is showing) a tap just places the cursor, so link text stays editable.
  */
-function linkClicks(onWikilink: (target: string) => void) {
+function linkClicks(onWikilink: (target: string, opts?: { newTab?: boolean }) => void) {
   return EditorView.domEventHandlers({
     mousedown(e, view) {
       const el = (e.target as HTMLElement).closest<HTMLElement>(".cm-md-link, .cm-wikilink");
-      if (!el || e.button !== 0) return false;
+      if (!el || (e.button !== 0 && e.button !== 1)) return false;
+      // ⌘/Ctrl-click or middle-click opens a note link in a new tab.
+      const newTab = e.metaKey || e.ctrlKey || e.button === 1;
       const pos = view.posAtDOM(el);
-      if (activeLines(view).has(view.state.doc.lineAt(pos).number) && !(e.metaKey || e.ctrlKey)) return false;
+      if (activeLines(view).has(view.state.doc.lineAt(pos).number) && !newTab) return false;
       e.preventDefault();
-      if (el.dataset.wikilink) onWikilink(el.dataset.wikilink);
+      if (el.dataset.wikilink) onWikilink(el.dataset.wikilink, { newTab });
       else if (el.dataset.href) {
         const href = /^[a-z][a-z0-9+.-]*:/i.test(el.dataset.href) ? el.dataset.href : `https://${el.dataset.href}`;
         window.open(href, "_blank", "noopener,noreferrer");
@@ -532,6 +573,6 @@ const renderedBlocks = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-export function livePreview(opts: { onWikilink: (target: string) => void }): Extension {
+export function livePreview(opts: { onWikilink: (target: string, opts?: { newTab?: boolean }) => void }): Extension {
   return [renderedBlocks, livePreviewPlugin, linkClicks(opts.onWikilink), theme];
 }

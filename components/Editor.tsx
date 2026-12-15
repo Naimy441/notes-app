@@ -3,22 +3,31 @@
 import type { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { baseName, longDate } from "@/lib/derive";
+import { dateGroup, fullDateLabel, noteDate } from "@/lib/dates";
+import { baseName, byDate, longDate } from "@/lib/derive";
 import { Dictation, canDictate, type DictationLang, type DictationPhase } from "@/lib/dictation";
 import { beginDictation, endDictation, insertPhrase, revealDictation, showInterim } from "@/lib/dictationEditor";
 import { scrollCaretIntoView } from "@/lib/editorKit";
 import { getAuthInstance } from "@/lib/firebase";
 import { unfreeze } from "@/lib/freeze";
+import { saveImage } from "@/lib/images";
+import { orderPinned, pinOrderPatches } from "@/lib/pins";
 import { setPref, usePrefs } from "@/lib/prefs";
-import { createNote, discardNote, flushPending, newNoteId, purgeNotes, updateNote, useStore } from "@/lib/store";
+import { createNote, discardNote, flushPending, getState, newNoteId, purgeNotes, updateNote, useStore } from "@/lib/store";
 import type { Note } from "@/lib/types";
+import { idLink } from "@/lib/wikilinks.mjs";
+import { DateSheet } from "./DateSheet";
 import { FolderPicker } from "./FolderPicker";
 import { NoteBody, setEditSurface, setRemoteText, useEditSurface } from "./NoteBody";
 import {
   ArchiveIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   BackIcon,
+  CalendarIcon,
   CopyIcon,
   FolderIcon,
+  ImageIcon,
   LinkIcon,
   MicIcon,
   MoreIcon,
@@ -45,7 +54,7 @@ interface Props {
   closing: boolean;
   onClose: () => void;
   onCreated: (id: string) => void;
-  onWikilink: (target: string) => void;
+  onWikilink: (target: string, opts?: { newTab?: boolean }) => void;
 }
 
 /** The empty page area under the note (not the text, title or edit time). */
@@ -136,6 +145,8 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
   const [body, setBody] = useState(note?.body ?? "");
   const [showCreated, setShowCreated] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [dating, setDating] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
 
   const sheet = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLDivElement>(null);
@@ -382,6 +393,18 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
     setPref("dictationLang", next);
     dictation.current?.setLang(next);
   };
+  // Leaving for a linked note: save this one first, and stop listening.
+  const followLink = useCallback(
+    (target: string, opts?: { newTab?: boolean }) => {
+      if (!opts?.newTab) {
+        dictation.current?.stop();
+        flushPending(id);
+      }
+      onWikilink(target, opts);
+    },
+    [id, onWikilink],
+  );
+
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === "hidden") dictation.current?.stop();
@@ -494,11 +517,64 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
     toast("Moved to the top");
   };
 
+  // ── images ────────────────────────────────────────────────────────────────
+  const addImages = async (files: File[], at?: number) => {
+    const v = view.current;
+    if (!v || !files.length || aiBusy) return;
+    let pos = at ?? (v.hasFocus ? v.state.selection.main.head : v.state.doc.length);
+    for (const file of files) {
+      let md: string;
+      try {
+        md = await saveImage(file, id);
+      } catch (e) {
+        toast(e instanceof Error ? e.message : "Couldn't add that image");
+        continue;
+      }
+      // Each picture on a line of its own.
+      pos = Math.min(pos, v.state.doc.length);
+      const before = pos > 0 && v.state.sliceDoc(pos - 1, pos) !== "\n" ? "\n" : "";
+      const after = v.state.sliceDoc(pos, pos + 1) === "\n" ? "" : "\n";
+      const insert = before + md + after;
+      v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, scrollIntoView: true });
+      pos += insert.length;
+    }
+  };
+
+  // ── date and pinned order ─────────────────────────────────────────────────
+  const date = n && !n.deleted ? noteDate(n) : null;
+  const saveDate = (due: string | null) => {
+    setDating(false);
+    if (!n) return;
+    const before = n.due ?? null;
+    updateNote(id, { due }, { touch: false });
+    const msg = due === null ? "Date removed" : due === "" ? "Dates in this note are ignored" : "Date set";
+    toast(msg, { label: "Undo", run: () => updateNote(id, { due: before }, { touch: false }) });
+  };
+
+  const movePin = (by: -1 | 1) => {
+    const live = getState().notes;
+    const list = orderPinned([...live.values()].filter((x) => x.pinned && !x.deleted && !x.archived).sort(byDate(prefs.sort))).map((x) => x.id);
+    const i = list.indexOf(id);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= list.length) return toast(by < 0 ? "Already first in Pinned" : "Already last in Pinned");
+    [list[i], list[j]] = [list[j], list[i]];
+    for (const [nid, pinOrder] of pinOrderPatches(list, live)) updateNote(nid, { pinOrder }, { touch: false });
+    toast(by < 0 ? "Moved up in Pinned" : "Moved down in Pinned");
+  };
+
   const more = (anchor: HTMLElement) => {
     type Item = { label: string; icon: React.ReactNode; danger?: boolean; run: () => void };
     const items: Item[] = [
       { label: "Add link", icon: <LinkIcon size={20} />, run: addLink },
+      { label: "Add image", icon: <ImageIcon size={20} />, run: () => imageInput.current?.click() },
+      ...(n && !n.deleted ? [{ label: date ? "Change date" : "Set date", icon: <CalendarIcon size={20} />, run: () => setDating(true) }] : []),
       { label: "Move to folder", icon: <FolderIcon size={20} />, run: () => setPicking(true) },
+      ...(n?.pinned && !n.archived && !n.deleted
+        ? [
+            { label: "Move up in Pinned", icon: <ArrowUpIcon size={20} />, run: () => movePin(-1) },
+            { label: "Move down in Pinned", icon: <ArrowDownIcon size={20} />, run: () => movePin(1) },
+          ]
+        : []),
       ...(n && !n.deleted ? [{ label: "Color", icon: <PaletteIcon size={20} />, run: () => pickColor(anchor) }] : []),
       ...(n && !n.deleted && !n.archived && prefs.sort === "updatedAt"
         ? [{ label: "Move to top", icon: <ToTopIcon size={20} />, run: moveToTop }]
@@ -513,6 +589,21 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
           );
         },
       },
+      ...(n && !n.deleted
+        ? [
+            {
+              label: "Copy note link",
+              icon: <LinkIcon size={20} />,
+              run: () => {
+                // An id link keeps working when the note is renamed or moved.
+                navigator.clipboard.writeText(idLink({ ...n, title })).then(
+                  () => toast("Link copied: paste it into another note"),
+                  () => toast("Couldn't copy"),
+                );
+              },
+            },
+          ]
+        : []),
     ];
     if (n && !n.deleted) {
       items.push(
@@ -597,6 +688,16 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
             <>
               <button
                 className="icon-btn"
+                aria-label="Add image"
+                title="Add image"
+                disabled={aiBusy}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => imageInput.current?.click()}
+              >
+                <ImageIcon />
+              </button>
+              <button
+                className="icon-btn"
                 aria-label="Dictate"
                 title="Dictate"
                 disabled={aiBusy}
@@ -620,7 +721,7 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
                   className={`icon-btn${n.pinned ? " on" : ""}`}
                   aria-label={n.pinned ? "Unpin" : "Pin"}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => updateNote(id, { pinned: !n.pinned }, { touch: false })}
+                  onClick={() => updateNote(id, { pinned: !n.pinned, pinOrder: null }, { touch: false })}
                 >
                   {n.pinned ? <PinFilledIcon /> : <PinIcon />}
                 </button>
@@ -684,13 +785,25 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
               setBody(text);
               save({ body: text });
             }}
-            onWikilink={onWikilink}
+            onWikilink={followLink}
+            onImages={(files, at) => addImages(files, at)}
             onModEnter={() => close()}
             onReady={(v) => {
               view.current = v;
             }}
           />
           <div className="editor-tail">
+            {date && (
+              <button
+                className={`editor-date${dateGroup(date) === "Past due" ? " past" : ""}`}
+                onClick={() => setDating(true)}
+                title={date.source === "text" ? `From “${date.match}” in the note` : "Change date"}
+              >
+                <CalendarIcon size={15} />
+                {fullDateLabel(date)}
+                {date.source === "text" && <small>from text</small>}
+              </button>
+            )}
             {n && (
               <button className="editor-meta" onClick={() => setShowCreated((s) => !s)}>
                 {showCreated ? `Created ${longDate(n.createdAt)}` : `Edited ${longDate(n.updatedAt)}`}
@@ -716,6 +829,19 @@ export function Editor({ noteId, defaultFolder, folders, fromCard, closing, onCl
           </div>
         )}
       </div>
+      <input
+        ref={imageInput}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          addImages(files);
+        }}
+      />
+      {dating && n && <DateSheet note={n} onSave={saveDate} onClose={() => setDating(false)} />}
       {picking && (
         <FolderPicker
           folders={folders}

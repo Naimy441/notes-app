@@ -10,7 +10,8 @@
     "emulators": "firebase emulators:start --only auth,firestore --project note-d7ce7",
     "dev:emulators": "NEXT_PUBLIC_USE_EMULATORS=1 next dev",
     "notes:download": "node scripts/download-notes.mjs",
-    "notes:push": "node scripts/push-notes.mjs"
+    "notes:push": "node scripts/push-notes.mjs",
+    "notes:links": "node scripts/check-links.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { filingPayload, sanitizePlacements, type FilingNoteInput } from "@/lib/filing";
+import { pinsPayload, sanitizePinAdvice, type PinNoteInput } from "@/lib/pinsAi";
 import { isOwner, unauthorized } from "@/lib/server/auth";
 import { AiError, chatJson, errorResponse } from "@/lib/server/openai";
 
@@ -27,6 +28,7 @@ export async function POST(req: Request) {
 
   try {
     if (payload.action === "file") return Response.json(await fileNotes(payload));
+    if (payload.action === "pins") return Response.json(await tidyPins(payload));
     return Response.json(await editNote(payload));
   } catch (e) {
     return errorResponse(e);
@@ -85,4 +87,43 @@ Include every note id exactly once.`,
     user: `Folders:\n${request.folders.map((f) => `- ${f}`).join("\n")}\n\nUnfiled notes:\n${listed}`,
   });
   return { placements: sanitizePlacements(request.folders, request.notes.map((n) => n.id), result) };
+}
+
+/** Suggest which pinned notes to unpin, and an order for the rest. Changes nothing itself. */
+async function tidyPins(payload: Record<string, unknown>) {
+  if (!Array.isArray(payload.notes)) throw new AiError("Invalid request.", 400);
+  const notes: PinNoteInput[] = [];
+  for (const n of payload.notes) {
+    if (!n || typeof n !== "object") continue;
+    const r = n as Record<string, unknown>;
+    if (typeof r.id !== "string" || !r.id.trim()) continue;
+    notes.push({
+      id: r.id,
+      title: typeof r.title === "string" ? r.title : "",
+      body: typeof r.body === "string" ? r.body : "",
+      edited: typeof r.edited === "number" ? r.edited : 0,
+      created: typeof r.created === "number" ? r.created : 0,
+      date: typeof r.date === "string" ? r.date : undefined,
+    });
+  }
+  const request = pinsPayload(notes);
+  if (request.notes.length < 2) throw new AiError("Pin at least two notes first.", 400);
+
+  const listed = request.notes
+    .map(
+      (n) =>
+        `id: ${n.id}\ntitle: ${n.title || "(untitled)"}\nlast edited: ${n.edited} days ago; created ${n.created} days ago${n.date ? `\ndate: ${n.date}` : ""}\nbody:\n${n.body}`,
+    )
+    .join("\n---\n");
+  const result = await chatJson({
+    what: "AI pin tidy",
+    temperature: 0,
+    system: `You help someone who pins too many notes keep only the ones worth having at hand.
+Reply with JSON {"keep":[id,...],"unpin":[{"id":string,"reason":string}]} and nothing else. Every id appears exactly once, in "keep" or in "unpin".
+Keep pinned: notes in active use (current projects, live to-do lists, reference looked up often, things with an upcoming date). Unpin: finished or stale tasks, one-off notes, old ideas not touched in months, anything that only needs to be findable, not at the top.
+Aim for about 6–12 kept notes unless clearly more are needed. Order "keep" most useful first: urgent and dated items, then active work, then reference.
+Each reason is a few plain words (e.g. "untouched for 8 months", "trip is over", "duplicate of another pinned note").`,
+    user: `Pinned notes, in their current order:\n${listed}`,
+  });
+  return sanitizePinAdvice(request.notes.map((n) => n.id), result);
 }

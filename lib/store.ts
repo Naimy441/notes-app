@@ -119,6 +119,8 @@ const sameNote = (a: Note, b: Note) =>
   a.deleted === b.deleted &&
   a.createdAt === b.createdAt &&
   (a.color ?? null) === (b.color ?? null) &&
+  (a.due ?? null) === (b.due ?? null) &&
+  (a.pinOrder ?? null) === (b.pinOrder ?? null) &&
   (a.path ?? null) === (b.path ?? null) &&
   (a.fm ?? null) === (b.fm ?? null);
 
@@ -136,6 +138,8 @@ function ingestNote(snap: DocumentSnapshot) {
     createdAt: toMillis(d.createdAt),
     updatedAt: toMillis(d.updatedAt),
     color: typeof d.color === "string" && HEX.test(d.color) ? d.color.toLowerCase() : null,
+    due: typeof d.due === "string" ? d.due : null,
+    pinOrder: typeof d.pinOrder === "number" ? d.pinOrder : null,
     path: d.path ?? null,
     fm: d.fm ?? null,
   };
@@ -394,6 +398,8 @@ function flushNote(id: string) {
         archived: n.archived,
         deleted: n.deleted,
         color: n.color ?? null,
+        due: n.due ?? null,
+        pinOrder: n.pinOrder ?? null,
         createdAt: n.createdAt,
         updatedAt: n.updatedAt,
         syncedAt: serverTimestamp(),

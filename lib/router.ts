@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-export type View = "notes" | "folders" | "archive" | "trash";
+export type View = "notes" | "upcoming" | "folders" | "archive" | "trash";
 
 export interface Route {
   view: View;
@@ -14,7 +14,7 @@ export interface Route {
   q: string | null;
 }
 
-const VIEWS: View[] = ["notes", "folders", "archive", "trash"];
+const VIEWS: View[] = ["notes", "upcoming", "folders", "archive", "trash"];
 
 function parse(): Route {
   if (typeof window === "undefined") return { view: "notes", folder: "", note: null, q: null };
@@ -67,7 +67,11 @@ export function useRoute(): Route {
   );
 }
 
-export function navigate(patch: Partial<Route>, opts: { replace?: boolean } = {}) {
+/**
+ * `linked`: the entry is a note opened from a link inside another open note,
+ * so closing it should step back to that note instead of closing the editor.
+ */
+export function navigate(patch: Partial<Route>, opts: { replace?: boolean; linked?: boolean } = {}) {
   const next: Route = { ...route, ...patch };
   if (patch.view && patch.view !== route.view && patch.folder === undefined) next.folder = "";
   route = next;
@@ -77,9 +81,20 @@ export function navigate(patch: Partial<Route>, opts: { replace?: boolean } = {}
     } catch {}
   }
   const depth = (history.state?.depth ?? 0) + (opts.replace ? 0 : 1);
-  if (opts.replace) history.replaceState({ app: true, depth }, "", toUrl(next));
-  else history.pushState({ app: true, depth }, "", toUrl(next));
+  const state = { app: true, depth, ...(opts.linked ? { linked: true } : {}) };
+  if (opts.replace) history.replaceState(state, "", toUrl(next));
+  else history.pushState(state, "", toUrl(next));
   notify();
+}
+
+/** Whether the current entry is a note opened from a link in another note. */
+export function isLinkedEntry(): boolean {
+  return !!history.state?.linked && (history.state?.depth ?? 0) > 0;
+}
+
+/** A URL that opens the app straight onto a note (for "open in new tab"). */
+export function noteUrl(id: string): string {
+  return `${window.location.pathname}?v=notes#n=${encodeURIComponent(id)}`;
 }
 
 /**
