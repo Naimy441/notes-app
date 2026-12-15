@@ -505,12 +505,6 @@ main.content {
 .card:active {
   transform: scale(0.975);
 }
-/* Cards off screen skip layout and paint until they scroll near the viewport
-   (each remembers its real height once it has been shown). */
-.masonry .card {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 170px;
-}
 .card.enter {
   animation: card-in 0.42s var(--ease) both;
   animation-delay: calc(min(var(--i, 0), 14) * 22ms);

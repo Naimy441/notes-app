@@ -134,7 +134,6 @@ export function NoteGrid({ notes, resetKey, showFolder = false, dateKey, terms, 
                 key={note.id}
                 note={note}
                 index={i}
-                estimatedHeight={Math.round(estimate(note, colPx))}
                 animate={animating && i < 24}
                 showFolder={showFolder}
                 dateKey={dateKey}

@@ -18,7 +18,6 @@ interface Props {
   note: Note;
   index: number;
   /** Height to reserve while the card is off screen and not laid out yet (see .masonry .card). */
-  estimatedHeight?: number;
   animate: boolean;
   showFolder: boolean;
   dateKey: SortKey;
@@ -27,7 +26,7 @@ interface Props {
   onWikilink: (target: string, opts?: { newTab?: boolean }) => void;
 }
 
-export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, animate, showFolder, dateKey, terms, onOpen, onWikilink }: Props) {
+export const NoteCard = memo(function NoteCard({ note, index, animate, showFolder, dateKey, terms, onOpen, onWikilink }: Props) {
   const ref = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const select = useSelect();
@@ -132,7 +131,6 @@ export const NoteCard = memo(function NoteCard({ note, index, estimatedHeight, a
         {
           "--i": animate ? index : undefined,
           "--note-color": note.color ?? undefined,
-          containIntrinsicBlockSize: estimatedHeight ? `auto ${estimatedHeight}px` : undefined,
         } as React.CSSProperties
       }
       onPointerDown={onPointerDown}
